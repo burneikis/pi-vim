@@ -25,6 +25,7 @@
     "search.ts",
     "state.ts",
     "text-objects.ts",
+    "vertical.ts",
     "vim-editor.ts",
     "modes/",
     "README.md"

@@ -66,7 +66,8 @@ export const charLeft: MotionFn = (_lines, cursor, count) => {
  */
 export const charRight: MotionFn = (lines, cursor, count) => {
   const text = lines[cursor.line] || "";
-  const col = Math.min(Math.max(0, text.length - 1), cursor.col + count);
+  // In visual mode `j`/`k` can leave the cursor past the last character already.
+  const col = Math.max(cursor.col, Math.min(text.length - 1, cursor.col + count));
   return { position: { line: cursor.line, col }, linewise: false, inclusive: false };
 };
 
