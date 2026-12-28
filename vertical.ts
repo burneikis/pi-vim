@@ -8,6 +8,7 @@
  */
 
 import { visibleWidth } from "@mariozechner/pi-tui";
+import { splitChars } from "./chars.js";
 import type { MotionFn, Position } from "./motions.js";
 import { clearPendingCommand, resetOperatorState, type VimState } from "./state.js";
 
@@ -26,7 +27,6 @@ export interface VerticalMoveContext {
   getScreenRows: () => ScreenRow[];
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** The base editor treats these as one unit, so the cursor must not land inside. */
 const PASTE_MARKER = /(\[paste #\d+(?: (?:\+\d+ lines|\d+ chars))?\])/;
 
@@ -39,9 +39,7 @@ function colAtDisplayCol(text: string, displayCol: number, pastEnd: boolean): nu
   let width = 0;
   let last = 0;
   for (const part of text.split(PASTE_MARKER)) {
-    const units = PASTE_MARKER.test(part)
-      ? [part]
-      : Array.from(graphemes.segment(part), s => s.segment);
+    const units = PASTE_MARKER.test(part) ? [part] : splitChars(part);
     for (const unit of units) {
       last = col;
       width += visibleWidth(unit);

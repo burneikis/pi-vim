@@ -3,6 +3,7 @@
  * Operators (d, c, y, >, <) combine with motions and text objects to act on ranges.
  */
 
+import { charsRight } from "./chars.js";
 import type { Position, MotionResult } from "./motions.js";
 import type { TextObjectRange } from "./text-objects.js";
 import { deleteToRegister, yankToRegister } from "./registers.js";
@@ -59,6 +60,11 @@ export function textObjectToRange(range: TextObjectRange): OperatorRange {
   };
 }
 
+/** Column just past the range on its last line. */
+function endColumn(line: string, range: OperatorRange): number {
+  return range.inclusive ? charsRight(line, range.end.col, 1) : range.end.col;
+}
+
 /**
  * Extract text from a range within the buffer lines.
  */
@@ -74,7 +80,7 @@ export function extractText(
 
   if (range.start.line === range.end.line) {
     const line = lines[range.start.line] || "";
-    const endCol = range.inclusive ? range.end.col + 1 : range.end.col;
+    const endCol = endColumn(line, range);
     return line.substring(range.start.col, endCol);
   }
 
@@ -88,7 +94,7 @@ export function extractText(
   }
 
   const lastLine = lines[range.end.line] || "";
-  const endCol = range.inclusive ? range.end.col + 1 : range.end.col;
+  const endCol = endColumn(lastLine, range);
   result.push(lastLine.substring(0, endCol));
 
   return result.join("\n");
@@ -125,7 +131,7 @@ export function deleteRange(
   // Character-wise delete
   if (range.start.line === range.end.line) {
     const line = newLines[range.start.line] || "";
-    const endCol = range.inclusive ? range.end.col + 1 : range.end.col;
+    const endCol = endColumn(line, range);
     newLines[range.start.line] =
       line.substring(0, range.start.col) + line.substring(endCol);
 
@@ -144,7 +150,7 @@ export function deleteRange(
   // Multi-line character-wise delete
   const firstLine = newLines[range.start.line] || "";
   const lastLine = newLines[range.end.line] || "";
-  const endCol = range.inclusive ? range.end.col + 1 : range.end.col;
+  const endCol = endColumn(lastLine, range);
 
   const merged =
     firstLine.substring(0, range.start.col) + lastLine.substring(endCol);

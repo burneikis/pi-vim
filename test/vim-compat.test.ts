@@ -6,6 +6,7 @@ import { handleInsertMode, type InsertModeContext } from "../modes/insert.js";
 import { handleVisualMode, type VisualModeContext } from "../modes/visual.js";
 import { createInitialState } from "../state.js";
 import { ESCAPE_SEQS } from "../keys.js";
+import { charStart } from "../chars.js";
 import { moveEditorCursorTo } from "../cursor.js";
 
 function editor(initial: string, line = 0, col = 0, width = 80) {
@@ -52,7 +53,9 @@ function editor(initial: string, line = 0, col = 0, width = 80) {
     getText: () => text,
     getCursor: () => ({ ...cursor }),
     setText: value => { text = value; cursor = { line: value.split("\n").length - 1, col: value.split("\n").at(-1)!.length }; },
-    moveCursorTo: (targetLine, targetCol) => { cursor = { line: targetLine, col: targetCol }; },
+    moveCursorTo: (targetLine, targetCol) => {
+      cursor = { line: targetLine, col: charStart(text.split("\n")[targetLine] ?? "", targetCol) };
+    },
     getScreenRows: () => text.split("\n").flatMap((l, i) =>
       Array.from({ length: Math.max(1, Math.ceil(l.length / width)) }, (_, n) => ({ line: i, startCol: n * width }))),
     browseHistory: () => false,
@@ -389,5 +392,95 @@ test("I goes to the first non-blank of the whole line and stays there", () => {
     const e = editor(`first\n  ${"x".repeat(50)}`, 1, col, 20);
     press(e, "I");
     assert.deepEqual(e.cursor(), { line: 1, col: 2 });
+  }
+});
+
+// --- Operators at the edges of a line and of the text ---
+
+const lines4 = "abcdef\nabc\n\nxy";
+
+for (const [keys, from, text, to] of [
+  // dl/cl/yl take exactly count characters
+  ["dl", [0, 1], "acdef\nabc\n\nxy", [0, 1]],
+  ["d2l", [0, 1], "adef\nabc\n\nxy", [0, 1]],
+  ["d9l", [1, 1], "abcdef\na\n\nxy", [1, 0]],
+  ["dl", [2, 0], lines4, [2, 0]],
+  ["ylp", [0, 0], "aabcdef\nabc\n\nxy", [0, 1]],
+  // yanking lines keeps the column
+  ["yj", [0, 4], lines4, [0, 4]],
+  ["yy", [0, 4], lines4, [0, 4]],
+  ["Y", [0, 4], lines4, [0, 4]],
+  ["yk", [1, 2], lines4, [0, 2]],
+  ["yjj", [0, 4], lines4, [1, 2]],
+  ["Vky", [1, 2], lines4, [0, 2]],
+  // an operator with j/k fails when there is no line to go to
+  ["dj", [3, 1], lines4, [3, 1]],
+  ["d9j", [3, 1], lines4, [3, 1]],
+  ["cj", [3, 1], lines4, [3, 1]],
+  [">j", [3, 1], lines4, [3, 1]],
+  ["dk", [0, 4], lines4, [0, 4]],
+  ["xdj.", [3, 0], "abcdef\nabc\n\n", [3, 0]],
+  ["d9j", [1, 1], "abcdef", [0, 0]],
+  ["dk", [1, 1], "\nxy", [0, 0]],
+  // the line break is part of a selection that reaches it
+  ["v$d", [0, 3], "abcabc\n\nxy", [0, 3]],
+  ["v$hd", [0, 3], "abc\nabc\n\nxy", [0, 2]],
+  ["v$yP", [0, 3], "abcdef\ndef\nabc\n\nxy", [0, 3]],
+  ["vjd", [0, 4], "abcd\nxy", [0, 3]],
+  ["vd", [2, 0], "abcdef\nabc\nxy", [2, 0]],
+  ["v$d", [3, 1], "abcdef\nabc\n\nx", [3, 0]],
+  ["ylv$p", [0, 3], "abcdabc\n\nxy", [0, 3]],
+  // cw on the last letter of a word stays in that word
+  ["cw", [0, 5], "abcde\nabc\n\nxy", [0, 5]],
+] as const) {
+  test(`${keys} from ${from} works as in Vim`, () => {
+    const e = editor(lines4, from[0], from[1]);
+    press(e, keys);
+    assert.equal(e.text(), text);
+    assert.deepEqual(e.cursor(), { line: to[0], col: to[1] });
+  });
+}
+
+test("v$ then > indents only the selected line", () => {
+  const e = editor("ab\ncd");
+  press(e, "v$>");
+  assert.equal(e.text(), "  ab\ncd");
+});
+
+// --- Characters that take several UTF-16 units ---
+
+for (const [keys, text, col] of [
+  ["l", "a😀b👍🏽", 1],
+  ["ll", "a😀b👍🏽", 3],
+  ["9l", "a😀b👍🏽", 4],
+  ["9lh", "a😀b👍🏽", 3],
+  ["llh", "a😀b👍🏽", 1],
+  ["le", "a😀b👍🏽", 3],
+  ["lx", "ab👍🏽", 1],
+  ["l2x", "a👍🏽", 1],
+  ["llX", "ab👍🏽", 1],
+  ["ldl", "ab👍🏽", 1],
+  ["lvd", "ab👍🏽", 1],
+  ["lvld", "a👍🏽", 1],
+  ["lr9", "a9b👍🏽", 1],
+  ["lylp", "a😀😀b👍🏽", 3],
+  ["l~~", "a😀B👍🏽", 4],
+] as const) {
+  test(`${keys} treats an emoji as one character`, () => {
+    const e = editor("a😀b👍🏽");
+    press(e, keys);
+    assert.equal(e.text(), text);
+    assert.deepEqual(e.cursor(), { line: 0, col });
+  });
+}
+
+test("the cursor never lands inside an emoji", () => {
+  const fake = {
+    state: { lines: ["a👍🏽"], cursorLine: 0, cursorCol: 0 },
+    lastAction: null,
+  };
+  for (const [target, col] of [[0, 0], [1, 1], [2, 1], [4, 1], [5, 5], [9, 5]] as const) {
+    moveEditorCursorTo(fake, 0, target);
+    assert.equal(fake.state.cursorCol, col);
   }
 });

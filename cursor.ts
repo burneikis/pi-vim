@@ -7,6 +7,7 @@
  * directly is wrap-independent.
  */
 
+import { charStart } from "./chars.js";
 import { ESCAPE_SEQS } from "./keys.js";
 import type { ScreenRow } from "./vertical.js";
 
@@ -20,7 +21,8 @@ export interface EditorLike {
 /**
  * Move the editor cursor to an absolute logical position, clamped to the
  * buffer. Column is allowed to be one past the last character (needed for
- * insert-mode positioning); normal-mode motions clamp themselves.
+ * insert-mode positioning); normal-mode motions clamp themselves. It never
+ * ends up inside a character that takes several units, like an emoji.
  */
 export function moveEditorCursorTo(
   editor: EditorLike,
@@ -29,7 +31,7 @@ export function moveEditorCursorTo(
 ): void {
   const lines = editor.state.lines ?? [""];
   const line = Math.max(0, Math.min(targetLine, lines.length - 1));
-  const col = Math.max(0, Math.min(targetCol, (lines[line] ?? "").length));
+  const col = charStart(lines[line] ?? "", Math.max(0, targetCol));
   editor.lastAction = null;
   editor.state.cursorLine = line;
   if (typeof editor.setCursorCol === "function") {

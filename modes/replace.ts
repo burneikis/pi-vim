@@ -7,6 +7,7 @@
 
 import type { VimState } from "../state.js";
 import { matchesKey } from "@mariozechner/pi-tui";
+import { charsRight } from "../chars.js";
 import {
   isCurrentlyRecording,
   isRecordingInsertMode,
@@ -112,8 +113,9 @@ export function handleReplaceMode(
 
     if (cursor.col < line.length) {
       // Replace character at cursor
-      replacedChars.push(line[cursor.col]!);
-      lines[cursor.line] = line.substring(0, cursor.col) + data + line.substring(cursor.col + 1);
+      const next = charsRight(line, cursor.col, 1);
+      replacedChars.push(line.substring(cursor.col, next));
+      lines[cursor.line] = line.substring(0, cursor.col) + data + line.substring(next);
       ctx.setText(lines.join("\n"));
       ctx.moveCursorTo(cursor.line, cursor.col + 1);
     } else {
