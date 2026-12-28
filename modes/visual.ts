@@ -5,8 +5,8 @@
  */
 
 import type { VimState } from "../state.js";
-import { resetOperatorState } from "../state.js";
-import { isDigit, ESCAPE_SEQS } from "../keys.js";
+import { resetOperatorState, clearPendingCommand } from "../state.js";
+import { isDigit } from "../keys.js";
 import { matchesKey } from "@mariozechner/pi-tui";
 import {
   charLeft,
@@ -48,14 +48,17 @@ import {
   searchPrev,
   searchWordUnderCursor,
 } from "../search.js";
+import {
+  moveByChars,
+  moveByLines,
+  moveByScreenRows,
+  stickToLineEnd,
+  type VerticalMoveContext,
+} from "../vertical.js";
 
-export interface VisualModeContext {
-  state: VimState;
+export interface VisualModeContext extends VerticalMoveContext {
   superHandleInput: (data: string) => void;
-  getText: () => string;
-  getCursor: () => { line: number; col: number };
   setText: (text: string) => void;
-  moveCursorTo: (line: number, col: number) => void;
 }
 
 /**
@@ -133,7 +136,21 @@ function applyVisualOperator(
 
   ctx.state.visualAnchor = null;
   ctx.state.mode = result.enterInsert ? "insert" : "normal";
+  if (!result.enterInsert) leaveLineBreak(ctx);
   resetOperatorState(ctx.state);
+}
+
+/**
+ * `j`/`k` can take the cursor one past the end of a line, onto the line break.
+ * In normal mode it has to be on a character again.
+ */
+function leaveLineBreak(ctx: VisualModeContext): void {
+  const { line, col } = ctx.getCursor();
+  const length = (ctx.getText().split("\n")[line] || "").length;
+  if (col === 0 || col < length) return;
+  const lastCol = Math.max(0, length - 1);
+  ctx.moveCursorTo(line, lastCol);
+  if (ctx.state.desiredColumn) ctx.state.desiredColumn.col = lastCol;
 }
 
 /**
@@ -149,6 +166,7 @@ export function handleVisualMode(
   if (matchesKey(data, "escape") || data === "\x1b" || data === "\x03") {
     state.visualAnchor = null;
     state.mode = "normal";
+    leaveLineBreak(ctx);
     resetOperatorState(state);
     return true;
   }
@@ -230,6 +248,13 @@ export function handleVisualMode(
       const countExplicit = state.countStarted;
       executeVisualMotion(goToFirstLine, ctx, countExplicit ? count : 1);
       resetOperatorState(state);
+      return true;
+    }
+
+    // `gj`/`gk` - move by screen row
+    if (data === "j" || data === "k") {
+      const count = state.count || 1;
+      moveByScreenRows(ctx, data === "j" ? count : -count);
       return true;
     }
 
@@ -369,11 +394,12 @@ export function handleVisualMode(
       // v in visual → back to normal
       state.visualAnchor = null;
       state.mode = "normal";
+      leaveLineBreak(ctx);
     } else {
       // V (visual-line) → switch to visual (character-wise)
       state.mode = "visual";
     }
-    resetOperatorState(state);
+    clearPendingCommand(state);
     return true;
   }
 
@@ -382,11 +408,12 @@ export function handleVisualMode(
       // V in visual-line → back to normal
       state.visualAnchor = null;
       state.mode = "normal";
+      leaveLineBreak(ctx);
     } else {
       // visual → switch to visual-line
       state.mode = "visual-line";
     }
-    resetOperatorState(state);
+    clearPendingCommand(state);
     return true;
   }
 
@@ -467,6 +494,7 @@ export function handleVisualMode(
 
     state.visualAnchor = null;
     state.mode = "normal";
+    leaveLineBreak(ctx);
     resetOperatorState(state);
     return true;
   }
@@ -475,24 +503,20 @@ export function handleVisualMode(
   switch (data) {
     case "h":
       // Vim: h stops at column 0, it never wraps to the previous line.
-      executeVisualMotion(charLeft, ctx, count);
-      resetOperatorState(state);
+      moveByChars(ctx, charLeft, count);
       return true;
 
     case "j":
-      for (let i = 0; i < count; i++) ctx.superHandleInput(ESCAPE_SEQS.down);
-      resetOperatorState(state);
+      moveByLines(ctx, count);
       return true;
 
     case "k":
-      for (let i = 0; i < count; i++) ctx.superHandleInput(ESCAPE_SEQS.up);
-      resetOperatorState(state);
+      moveByLines(ctx, -count);
       return true;
 
     case "l":
       // Vim: l stops on the last character, it never wraps to the next line.
-      executeVisualMotion(charRight, ctx, count);
-      resetOperatorState(state);
+      moveByChars(ctx, charRight, count);
       return true;
 
     case "0":
@@ -503,6 +527,7 @@ export function handleVisualMode(
     case "$":
       executeVisualMotion(lineEnd, ctx, count);
       resetOperatorState(state);
+      stickToLineEnd(ctx);
       return true;
 
     case "^":

@@ -39,6 +39,11 @@ export interface VimState {
   isReplaying: boolean;
   /** Remaining copies for a counted `O` insertion. */
   openLineRepeatCount: number;
+  /**
+   * Display column that vertical motions aim for, and the position the last
+   * one left the cursor at (null = aim for the cursor's own column).
+   */
+  desiredColumn: { column: number; line: number; col: number } | null;
 }
 
 export function createInitialState(): VimState {
@@ -57,10 +62,18 @@ export function createInitialState(): VimState {
     pendingRegister: false,
     isReplaying: false,
     openLineRepeatCount: 1,
+    desiredColumn: null,
   };
 }
 
+/** Reset after a completed command. */
 export function resetOperatorState(state: VimState): void {
+  clearPendingCommand(state);
+  state.desiredColumn = null;
+}
+
+/** Drop a half-typed command, keeping the column vertical motions aim for. */
+export function clearPendingCommand(state: VimState): void {
   state.count = 0;
   state.countStarted = false;
   state.pendingOperator = null;

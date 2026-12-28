@@ -11,7 +11,7 @@ import {
 } from "@mariozechner/pi-tui";
 import type { TUI, EditorOptions, EditorTheme, AutocompleteProvider } from "@mariozechner/pi-tui";
 import { createInitialState, modeDisplayName, type VimState } from "./state.js";
-import { moveEditorCursorTo } from "./cursor.js";
+import { browseHistory, getScreenRows, moveEditorCursorTo } from "./cursor.js";
 import { handleNormalMode, type NormalModeContext } from "./modes/normal.js";
 import { handleInsertMode, type InsertModeContext } from "./modes/insert.js";
 import { handleReplaceMode, resetReplaceState, type ReplaceModeContext } from "./modes/replace.js";
@@ -255,6 +255,9 @@ export class VimEditor extends CustomEditor {
       getCursor: () => this.getCursor(),
       setText: (text) => this.setText(text),
       moveCursorTo: (line, col) => this.moveCursorTo(line, col),
+      getScreenRows: () => getScreenRows(this as any),
+      browseHistory: (direction) => browseHistory(this as any, direction, (d) => super.handleInput(d)),
+      isShowingAutocomplete: () => this.isShowingAutocomplete(),
       undo: () => this.vimUndo(),
       redo: () => this.vimRedo(),
     };
@@ -288,6 +291,7 @@ export class VimEditor extends CustomEditor {
       getCursor: () => this.getCursor(),
       setText: (text) => this.setText(text),
       moveCursorTo: (line, col) => this.moveCursorTo(line, col),
+      getScreenRows: () => getScreenRows(this as any),
     };
     handleVisualMode(data, ctx);
   }

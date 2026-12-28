@@ -4,7 +4,7 @@
  */
 
 import type { VimState } from "../state.js";
-import { resetOperatorState, hasPendingCommand } from "../state.js";
+import { resetOperatorState, clearPendingCommand, hasPendingCommand } from "../state.js";
 import { isDigit, ESCAPE_SEQS } from "../keys.js";
 import { matchesKey } from "@mariozechner/pi-tui";
 import {
@@ -57,14 +57,20 @@ import {
   searchPrev,
   searchWordUnderCursor,
 } from "../search.js";
+import {
+  moveByChars,
+  moveByLines,
+  moveByScreenRows,
+  stickToLineEnd,
+  type VerticalMoveContext,
+} from "../vertical.js";
 
-export interface NormalModeContext {
-  state: VimState;
+export interface NormalModeContext extends VerticalMoveContext {
   superHandleInput: (data: string) => void;
-  getText: () => string;
-  getCursor: () => { line: number; col: number };
   setText: (text: string) => void;
-  moveCursorTo: (line: number, col: number) => void;
+  /** Recall an older (-1) or newer (1) prompt; false if there is none to show. */
+  browseHistory: (direction: -1 | 1) => boolean;
+  isShowingAutocomplete: () => boolean;
   undo: () => void;
   redo: () => void;
 }
@@ -343,6 +349,13 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
       return true;
     }
 
+    // `gj`/`gk` - move by screen row
+    if ((data === "j" || data === "k") && !state.pendingOperator) {
+      const count = state.count || 1;
+      moveByScreenRows(ctx, data === "j" ? count : -count);
+      return true;
+    }
+
     // Unrecognized g-command, cancel
     resetOperatorState(state);
     return true;
@@ -462,8 +475,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
         executeMotionForOperator("h", ctx, motionCount);
       } else {
         // Vim: h stops at column 0, it never wraps to the previous line.
-        executeMotion(charLeft, ctx, count);
-        resetOperatorState(state);
+        moveByChars(ctx, charLeft, count);
       }
       return true;
 
@@ -482,8 +494,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
         };
         applyOperatorToRange(ctx, lines, range);
       } else {
-        for (let i = 0; i < count; i++) ctx.superHandleInput(ESCAPE_SEQS.down);
-        resetOperatorState(state);
+        moveByLinesOrHistory(ctx, 1, count);
       }
       return true;
 
@@ -502,8 +513,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
         };
         applyOperatorToRange(ctx, lines, range);
       } else {
-        for (let i = 0; i < count; i++) ctx.superHandleInput(ESCAPE_SEQS.up);
-        resetOperatorState(state);
+        moveByLinesOrHistory(ctx, -1, count);
       }
       return true;
 
@@ -513,8 +523,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
         executeMotionForOperator("l", ctx, motionCount);
       } else {
         // Vim: l stops on the last character, it never wraps to the next line.
-        executeMotion(charRight, ctx, count);
-        resetOperatorState(state);
+        moveByChars(ctx, charRight, count);
       }
       return true;
 
@@ -528,7 +537,10 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
     case "$":
       if (state.pendingOperator && isCurrentlyRecording()) recordKey(data);
       executeMotion(lineEnd, ctx, count);
-      if (!state.pendingOperator) resetOperatorState(state);
+      if (!state.pendingOperator) {
+        resetOperatorState(state);
+        stickToLineEnd(ctx);
+      }
       return true;
 
     case "^":
@@ -763,7 +775,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
       state.mode = "visual";
       const cursor = ctx.getCursor();
       state.visualAnchor = { line: cursor.line, col: cursor.col };
-      resetOperatorState(state);
+      clearPendingCommand(state);
       return true;
     }
 
@@ -771,7 +783,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
       state.mode = "visual-line";
       const cursor = ctx.getCursor();
       state.visualAnchor = { line: cursor.line, col: cursor.col };
-      resetOperatorState(state);
+      clearPendingCommand(state);
       return true;
     }
 
@@ -930,6 +942,26 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
 }
 
 /**
+ * `j`/`k` without an operator. Vim stops at the first and last line; here,
+ * moving past them browses the prompt history the way the arrow keys do.
+ * While the autocomplete menu is open, they pick an entry from it instead.
+ */
+function moveByLinesOrHistory(ctx: NormalModeContext, direction: -1 | 1, count: number): void {
+  if (ctx.isShowingAutocomplete()) {
+    const arrow = direction === 1 ? ESCAPE_SEQS.down : ESCAPE_SEQS.up;
+    for (let i = 0; i < count; i++) ctx.superHandleInput(arrow);
+    resetOperatorState(ctx.state);
+    return;
+  }
+
+  if (moveByLines(ctx, direction * count)) return;
+
+  for (let i = 0; i < count && ctx.browseHistory(direction); i++) {
+    ctx.state.desiredColumn = null;
+  }
+}
+
+/**
  * Execute a simple h/l motion for operator-pending mode.
  */
 function executeMotionForOperator(
@@ -968,7 +1000,7 @@ function handleEscape(data: string, ctx: NormalModeContext): void {
     ctx.superHandleInput(data);
     return;
   }
-  resetOperatorState(state);
+  clearPendingCommand(state);
   if (!state.isReplaying) discardRecording();
 }
 

@@ -8,7 +8,7 @@ import { createInitialState } from "../state.js";
 import { ESCAPE_SEQS } from "../keys.js";
 import { moveEditorCursorTo } from "../cursor.js";
 
-function editor(initial: string, line = 0, col = 0) {
+function editor(initial: string, line = 0, col = 0, width = 80) {
   let text = initial;
   let cursor = { line, col };
   const state = createInitialState();
@@ -53,6 +53,10 @@ function editor(initial: string, line = 0, col = 0) {
     getCursor: () => ({ ...cursor }),
     setText: value => { text = value; cursor = { line: value.split("\n").length - 1, col: value.split("\n").at(-1)!.length }; },
     moveCursorTo: (targetLine, targetCol) => { cursor = { line: targetLine, col: targetCol }; },
+    getScreenRows: () => text.split("\n").flatMap((l, i) =>
+      Array.from({ length: Math.max(1, Math.ceil(l.length / width)) }, (_, n) => ({ line: i, startCol: n * width }))),
+    browseHistory: () => false,
+    isShowingAutocomplete: () => false,
     undo() {}, redo() {},
   };
   const insert: InsertModeContext = { ...normal, superHandleInput: input };
@@ -318,4 +322,72 @@ test("cancelled operator is not recorded for dot-repeat", () => {
   e.key("c"); e.key("\x1b");
   e.key(".");
   assert.equal(e.text(), "o bar baz");
+});
+
+// --- j/k move by whole lines, gj/gk by screen rows ---
+
+type Keys = { key: (key: string) => void; vkey: (key: string) => void; state: { mode: string } };
+const press = (e: Keys, keys: string) => {
+  for (const key of keys) (e.state.mode === "normal" ? e.key : e.vkey)(key);
+};
+
+const wrapped = `${"a".repeat(50)}\n${"b".repeat(8)}\n${"c".repeat(45)}`; // rows of 20
+
+for (const [keys, from, to] of [
+  ["j", [0, 5], [1, 5]],
+  ["jj", [0, 25], [2, 25]], // back to column 25 after the short line
+  ["2j", [0, 25], [2, 25]],
+  ["9j", [0, 5], [2, 5]],
+  ["9k", [2, 5], [0, 5]],
+  ["k", [2, 25], [1, 7]],
+  ["k", [0, 25], [0, 25]],
+  ["j", [2, 5], [2, 5]],
+  ["$jj", [0, 5], [2, 44]],
+  ["jhj", [0, 25], [2, 6]],
+  ["j0j", [0, 25], [2, 0]],
+  ["vjj", [0, 25], [2, 25]],
+  ["vj", [0, 25], [1, 8]], // onto the line break
+  ["vjv", [0, 25], [1, 7]],
+  ["gj", [0, 5], [0, 25]],
+  ["3gj", [0, 5], [1, 5]],
+  ["gk", [2, 5], [1, 5]],
+  ["gkgk", [2, 5], [0, 45]],
+  ["gk", [0, 5], [0, 5]],
+  ["$gkgj", [0, 5], [0, 49]],
+  ["gjj", [0, 5], [1, 7]],
+  ["vgj", [0, 5], [0, 25]],
+] as const) {
+  test(`${keys} from ${from} goes to ${to} on wrapped lines`, () => {
+    const e = editor(wrapped, from[0], from[1], 20);
+    press(e, keys);
+    assert.deepEqual(e.cursor(), { line: to[0], col: to[1] });
+  });
+}
+
+test("j keeps the column across an empty line, even after a failed l", () => {
+  const e = editor("abcdef\n\nabcdef", 0, 4);
+  press(e, "jlj");
+  assert.deepEqual(e.cursor(), { line: 2, col: 4 });
+});
+
+test("j lines up wide characters by display column", () => {
+  const e = editor("abcdef\n日本語\na😀b", 0, 4);
+  press(e, "j");
+  assert.deepEqual(e.cursor(), { line: 1, col: 2 });
+  press(e, "0lj"); // display column 2 is the second half of the emoji
+  assert.deepEqual(e.cursor(), { line: 2, col: 1 });
+});
+
+test("j never lands inside a paste marker", () => {
+  const e = editor("0123456789\nab [paste #1 +20 lines] cd", 0, 9);
+  press(e, "j");
+  assert.deepEqual(e.cursor(), { line: 1, col: 3 });
+});
+
+test("I goes to the first non-blank of the whole line and stays there", () => {
+  for (const col of [0, 2, 25]) {
+    const e = editor(`first\n  ${"x".repeat(50)}`, 1, col, 20);
+    press(e, "I");
+    assert.deepEqual(e.cursor(), { line: 1, col: 2 });
+  }
 });

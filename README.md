@@ -26,6 +26,8 @@ That's it. When both are installed, pi-vim detects pi-fzfp at startup and integr
 - Normal, Insert, Visual, and Replace modes
 - Mode-aware cursor shape updates (Insert = bar cursor, non-Insert = block cursor)
 - Motions (`h`, `j`, `k`, `l`, `w`, `b`, `e`, `0`, `$`, `gg`, `G`, etc.)
+- `j`/`k` move by whole lines, `gj`/`gk` by rows as wrapped on screen
+- `k` in an empty editor recalls earlier prompts, `j` goes back to newer ones
 - Operators (`d`, `c`, `y`, `p`, etc.)
 - Text objects (`iw`, `aw`, `i"`, `a(`, etc.)
 - Search (`/`, `?`, `n`, `N`)
