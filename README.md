@@ -78,3 +78,5 @@ override setAutocompleteProvider(provider: AutocompleteProvider): void {
   super.setAutocompleteProvider(this.wrapAutocomplete ? this.wrapAutocomplete(provider) : provider);
 }
 ```
+
+todo: fix inconsistencies
