@@ -123,7 +123,8 @@ export function deleteRange(
     const cursorLine = Math.min(startLine, newLines.length - 1);
     const cursorLineText = newLines[cursorLine] || "";
     const match = cursorLineText.match(/^\s*/);
-    const cursorCol = match ? match[0].length : 0;
+    // On a line of only whitespace, stay on its last character.
+    const cursorCol = Math.max(0, Math.min(match ? match[0].length : 0, cursorLineText.length - 1));
 
     return { newLines, cursor: { line: cursorLine, col: cursorCol } };
   }

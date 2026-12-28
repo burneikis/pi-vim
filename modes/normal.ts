@@ -31,8 +31,10 @@ import {
   paragraphBackward,
   paragraphForward,
   matchingBracket,
+  wordForwardForOperator,
   type MotionFn,
   type MotionResult,
+  type Position,
 } from "../motions.js";
 import {
   motionToRange,
@@ -109,45 +111,47 @@ function applyOperatorWithMotion(
   applyOperatorToRange(ctx, lines, range);
 }
 
-/** Execute w/W, including Vim's operator-specific word-motion rules. */
-function executeWordForward(
-  motion: MotionFn,
-  endMotion: MotionFn,
-  ctx: NormalModeContext,
-  count: number,
-): void {
+/** Execute `w`, or `W` if `big`, including Vim's rules for it with an operator. */
+function executeWordForward(big: boolean, ctx: NormalModeContext, count: number): void {
   const lines = ctx.getText().split("\n");
   const cursor = ctx.getCursor();
   const operator = ctx.state.pendingOperator;
   const currentChar = (lines[cursor.line] || "")[cursor.col] || "";
 
-  // `cw`/`cW` behave like `ce`/`cE` when not started in whitespace, except
-  // that on the last character of a word they stop there. So search for the
-  // end from just before the cursor.
-  let result = operator === "c" && !/[ \t]/.test(currentChar)
-    ? endMotion(lines, { line: cursor.line, col: cursor.col - 1 }, count)
-    : motion(lines, cursor, count);
+  if (!operator) {
+    executeMotion(big ? WORDForward : wordForward, ctx, count);
+  } else if (operator === "c" && /[^ \t]/.test(currentChar)) {
+    // `cw`/`cW` behave like `ce`/`cE` when not started in whitespace, except
+    // that on the last character of a word they stop there. So search for the
+    // end from just before the cursor.
+    const from = { line: cursor.line, col: cursor.col - 1 };
+    applyOperatorWithMotion(ctx, lines, cursor, (big ? WORDEnd : wordEnd)(lines, from, count));
+  } else {
+    const end = wordForwardForOperator(lines, cursor, count, big);
+    applyOperatorToRange(ctx, lines, wordRange(lines, cursor, end, operator));
+  }
+}
 
-  // A single `dw`/`dW` on the last word of a line does not consume the
-  // newline. Larger counts really do cross the line boundary.
-  if (
-    operator === "d" &&
-    count === 1 &&
-    result.position.line > cursor.line &&
-    /\S/.test((lines[cursor.line] || "").slice(cursor.col))
-  ) {
-    result = {
-      position: {
-        line: cursor.line,
-        col: Math.max(0, (lines[cursor.line] || "").length - 1),
-      },
-      linewise: false,
-      inclusive: true,
-    };
+/** The range from the cursor to where `w` ended, which can be whole lines. */
+function wordRange(lines: string[], start: Position, end: Position, operator: string): OperatorRange {
+  const range: OperatorRange = { start, end, linewise: false, inclusive: false };
+  if (end.line === start.line) return range;
+
+  // Having reached the start of a line, Vim goes back to the end of the one
+  // before it.
+  const reachedLineStart = end.col === 0;
+  if (reachedLineStart) {
+    const line = end.line - 1;
+    range.end = { line, col: (lines[line] || "").length };
   }
 
-  if (operator) applyOperatorWithMotion(ctx, lines, cursor, result);
-  else ctx.moveCursorTo(result.position.line, result.position.col);
+  // When only indentation is left before the range, those are whole lines.
+  // For `d` across lines, so are they if nothing but whitespace follows it.
+  const inIndent = /^\s*$/.test((lines[start.line] || "").slice(0, start.col));
+  const nothingAfter = range.end.line > start.line &&
+    /^\s*$/.test((lines[range.end.line] || "").slice(range.end.col));
+  range.linewise = inIndent && (reachedLineStart || (operator === "d" && nothingAfter));
+  return range;
 }
 
 /**
@@ -563,7 +567,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
     // === Word motions ===
     case "w":
       if (state.pendingOperator && isCurrentlyRecording()) recordKey(data);
-      executeWordForward(wordForward, wordEnd, ctx, motionCount);
+      executeWordForward(false, ctx, motionCount);
       if (!state.pendingOperator) resetOperatorState(state);
       return true;
 
@@ -581,7 +585,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
 
     case "W":
       if (state.pendingOperator && isCurrentlyRecording()) recordKey(data);
-      executeWordForward(WORDForward, WORDEnd, ctx, motionCount);
+      executeWordForward(true, ctx, motionCount);
       if (!state.pendingOperator) resetOperatorState(state);
       return true;
 

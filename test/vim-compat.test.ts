@@ -484,3 +484,39 @@ test("the cursor never lands inside an emoji", () => {
     assert.equal(fake.state.cursorCol, col);
   }
 });
+
+// --- w with an operator at the end of a line and of the text ---
+
+for (const [keys, before, from, text, to] of [
+  ["dw", "foo bar", [0, 4], "foo ", [0, 3]],
+  ["dw", "foo bar", [0, 6], "foo ba", [0, 5]],
+  ["dw", "bar", [0, 0], "", [0, 0]],
+  ["dW", "foo b.r", [0, 4], "foo ", [0, 3]],
+  ["dw", "foo bar  ", [0, 4], "foo ", [0, 3]],
+  ["dw", "hi 😀", [0, 3], "hi ", [0, 2]],
+  ["d2w", "foo bar", [0, 0], "", [0, 0]],
+  ["9dw", "a foo bar", [0, 2], "a ", [0, 1]],
+  ["dw.", "one two three", [0, 4], "one ", [0, 3]],
+  ["ywP", "foo bar", [0, 4], "foo barbar", [0, 6]],
+  ["cwZ\x1b", "foo bar", [0, 4], "foo Z", [0, 4]],
+  ["c2wZ\x1b", "a foo bar", [0, 1], "aZbar", [0, 1]],
+  // the line break stays, unless a count goes on past it
+  ["dw", "foo bar\nbaz", [0, 4], "foo \nbaz", [0, 3]],
+  ["dw", "foo bar  \nbaz", [0, 4], "foo \nbaz", [0, 3]],
+  ["ywP", "foo bar\nbaz", [0, 4], "foo barbar\nbaz", [0, 6]],
+  ["d2w", "foo bar\nbaz qux", [0, 4], "foo qux", [0, 4]],
+  // from the first word on, whole lines go
+  ["d2w", "foo\nbar\nbaz", [0, 0], "baz", [0, 0]],
+  ["dw", "\n  ", [0, 0], "  ", [0, 1]],
+] as const) {
+  test(`${JSON.stringify(keys)} on ${JSON.stringify(before)} from ${from} works as in Vim`, () => {
+    const e = editor(before, from[0], from[1]);
+    for (const key of keys) {
+      if (e.state.mode !== "insert") e.key(key);
+      else if (key === "\x1b") e.escape();
+      else e.type(key);
+    }
+    assert.equal(e.text(), text);
+    assert.deepEqual(e.cursor(), { line: to[0], col: to[1] });
+  });
+}
