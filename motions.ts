@@ -420,6 +420,56 @@ export const lineEnd: MotionFn = (lines, cursor, count) => {
   return { position: { line: targetLine, col }, linewise: false, inclusive: true };
 };
 
+/**
+ * Where `w` (or `W` if `big`) ends when an operator uses it. Unlike the plain
+ * motion, the last word stops at the end of its line, one past the last
+ * character, so `dw` there takes the whole word but not the line break. This
+ * follows fwd_word() in Vim.
+ */
+export function wordForwardForOperator(
+  lines: string[],
+  cursor: Position,
+  count: number,
+  big: boolean,
+): Position {
+  let { line, col } = cursor;
+  const text = () => lines[line] || "";
+
+  /** 0 for whitespace and line ends, otherwise the kind of character. */
+  const kind = (): number => {
+    const ch = text()[col] || "";
+    if (ch === "" || isWhitespace(ch)) return 0;
+    return big || isPunctuation(ch) ? 1 : 2;
+  };
+  /** Go one character on, by way of the line end. False at the end of the text. */
+  const advance = (): boolean => {
+    if (col < text().length) col = charsRight(text(), col, 1);
+    else if (line < lines.length - 1) [line, col] = [line + 1, 0];
+    else return false;
+    return true;
+  };
+  const start = { line, col };
+  const atLineEnd = () => col >= text().length || line > start.line;
+
+  for (let n = count; n > 0; n--) {
+    const isLast = n === 1;
+    const onLastLine = line === lines.length - 1;
+    const startKind = kind();
+    start.line = line;
+
+    if (!advance() || (atLineEnd() && (isLast || onLastLine))) break;
+    while (startKind !== 0 && kind() === startKind) {
+      if (!advance() || (atLineEnd() && isLast)) return { line, col };
+    }
+    // On to the next word, or to an empty line, which counts as one.
+    while (kind() === 0 && text().length > 0) {
+      if (!advance() || (atLineEnd() && (isLast || onLastLine))) return { line, col };
+    }
+  }
+
+  return { line, col };
+}
+
 // --- Find character motions ---
 
 /** Last f/F/t/T search for `;` and `,` repeat */
