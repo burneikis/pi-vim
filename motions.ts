@@ -3,6 +3,8 @@
  * Each motion computes a target cursor position given text, cursor, and count.
  */
 
+import { charStart, charsLeft, charsRight } from "./chars.js";
+
 export interface Position {
   line: number;
   col: number;
@@ -55,8 +57,8 @@ function clampLine(lines: string[], line: number): number {
  * `h` - Move left within the line. Never crosses the line start (Vim default
  * 'whichwrap' does not include h).
  */
-export const charLeft: MotionFn = (_lines, cursor, count) => {
-  const col = Math.max(0, cursor.col - count);
+export const charLeft: MotionFn = (lines, cursor, count) => {
+  const col = charsLeft(lines[cursor.line] || "", cursor.col, count);
   return { position: { line: cursor.line, col }, linewise: false, inclusive: false };
 };
 
@@ -67,7 +69,8 @@ export const charLeft: MotionFn = (_lines, cursor, count) => {
 export const charRight: MotionFn = (lines, cursor, count) => {
   const text = lines[cursor.line] || "";
   // In visual mode `j`/`k` can leave the cursor past the last character already.
-  const col = Math.max(cursor.col, Math.min(text.length - 1, cursor.col + count));
+  const lastCol = charStart(text, text.length - 1);
+  const col = Math.max(cursor.col, Math.min(lastCol, charsRight(text, cursor.col, count)));
   return { position: { line: cursor.line, col }, linewise: false, inclusive: false };
 };
 
@@ -205,7 +208,7 @@ function nextWordEnd(
   let text = lines[line] || "";
 
   // Move forward one character to start searching
-  col++;
+  col = charsRight(text, col, 1);
 
   // Skip whitespace (possibly across lines)
   while (true) {
@@ -342,7 +345,7 @@ function nextWORDEnd(
   if (lines.length === 0) return { line: 0, col: 0 };
 
   let text = lines[line] || "";
-  col++;
+  col = charsRight(text, col, 1);
 
   // Skip whitespace
   while (true) {

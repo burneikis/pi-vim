@@ -11,6 +11,7 @@ import {
 } from "@mariozechner/pi-tui";
 import type { TUI, EditorOptions, EditorTheme, AutocompleteProvider } from "@mariozechner/pi-tui";
 import { createInitialState, modeDisplayName, type VimState } from "./state.js";
+import { charsRight } from "./chars.js";
 import { browseHistory, getScreenRows, moveEditorCursorTo } from "./cursor.js";
 import { handleNormalMode, type NormalModeContext } from "./modes/normal.js";
 import { handleInsertMode, type InsertModeContext } from "./modes/insert.js";
@@ -423,7 +424,7 @@ export class VimEditor extends CustomEditor {
       } else {
         selStartCol = textLine === range.start.line ? range.start.col : 0;
         selEndCol =
-          textLine === range.end.line ? range.end.col + 1 : lineText.length;
+          textLine === range.end.line ? Math.max(range.end.col + 1, charsRight(lineText, range.end.col, 1)) : lineText.length;
       }
 
       // Apply highlighting across wrapped lines

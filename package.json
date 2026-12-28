@@ -16,6 +16,7 @@
   },
   "files": [
     "index.ts",
+    "chars.ts",
     "cursor.ts",
     "keys.ts",
     "motions.ts",

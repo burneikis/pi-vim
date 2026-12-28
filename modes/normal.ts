@@ -7,6 +7,7 @@ import type { VimState } from "../state.js";
 import { resetOperatorState, clearPendingCommand, hasPendingCommand } from "../state.js";
 import { isDigit, ESCAPE_SEQS } from "../keys.js";
 import { matchesKey } from "@mariozechner/pi-tui";
+import { charsLeft, charsRight, splitChars } from "../chars.js";
 import {
   charLeft,
   charRight,
@@ -120,9 +121,11 @@ function executeWordForward(
   const operator = ctx.state.pendingOperator;
   const currentChar = (lines[cursor.line] || "")[cursor.col] || "";
 
-  // `cw`/`cW` behave like `ce`/`cE` when not started in whitespace.
+  // `cw`/`cW` behave like `ce`/`cE` when not started in whitespace, except
+  // that on the last character of a word they stop there. So search for the
+  // end from just before the cursor.
   let result = operator === "c" && !/[ \t]/.test(currentChar)
-    ? endMotion(lines, cursor, count)
+    ? endMotion(lines, { line: cursor.line, col: cursor.col - 1 }, count)
     : motion(lines, cursor, count);
 
   // A single `dw`/`dW` on the last word of a line does not consume the
@@ -178,40 +181,66 @@ function applyOperatorToRange(
 }
 
 /**
- * Apply a linewise operator for doubled operators (dd, cc, yy, >>, <<).
+ * Apply an operator to whole lines: the doubled operators (dd, cc, yy, >>, <<)
+ * and an operator with `j` or `k`.
  */
 function applyLinewiseOperator(
   ctx: NormalModeContext,
   operator: string,
-  count: number,
+  startLine: number,
+  endLine: number,
 ): void {
+  const { state } = ctx;
   const lines = ctx.getText().split("\n");
-  const cursor = ctx.getCursor();
-  const endLine = Math.min(cursor.line + count - 1, lines.length - 1);
-
+  endLine = Math.min(endLine, lines.length - 1);
   const range: OperatorRange = {
-    start: { line: cursor.line, col: 0 },
+    start: { line: startLine, col: 0 },
     end: { line: endLine, col: (lines[endLine] || "").length },
     linewise: true,
     inclusive: true,
   };
 
-  const register = ctx.state.register;
-  const result = applyOperator(operator, lines, range, register);
+  const result = applyOperator(operator, lines, range, state.register);
+
+  if (operator === "y") {
+    // Yanking keeps the column, and only `yk` moves: to the first yanked line.
+    clearPendingCommand(state);
+    if (moveByLines(ctx, startLine - ctx.getCursor().line)) state.desiredColumn = null;
+    return;
+  }
 
   ctx.setText(result.newLines.join("\n"));
   ctx.moveCursorTo(result.cursor.line, result.cursor.col);
 
   if (result.enterInsert) {
-    ctx.state.mode = "insert";
+    state.mode = "insert";
     if (isCurrentlyRecording()) {
       markInsertEntry();
     }
   } else {
-    finalizeChangeRecording(ctx.state);
+    finalizeChangeRecording(state);
   }
 
-  resetOperatorState(ctx.state);
+  resetOperatorState(state);
+}
+
+/**
+ * Apply the pending operator to this line and the `delta` lines below it (or
+ * above it, if negative), as far as there are any. With none at all Vim fails
+ * the command, so `dj` on the last line deletes nothing.
+ */
+function applyOperatorOverLines(ctx: NormalModeContext, delta: number): void {
+  const { state } = ctx;
+  const { line } = ctx.getCursor();
+  const lastLine = ctx.getText().split("\n").length - 1;
+  const target = Math.max(0, Math.min(line + delta, lastLine));
+
+  if (target === line) {
+    clearPendingCommand(state);
+    if (!state.isReplaying) discardRecording();
+    return;
+  }
+  applyLinewiseOperator(ctx, state.pendingOperator!, Math.min(line, target), Math.max(line, target));
 }
 
 /**
@@ -393,7 +422,8 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
       if (isCurrentlyRecording()) {
         recordKey(data);
       }
-      applyLinewiseOperator(ctx, data, state.pendingOperatorCount * count);
+      const { line } = ctx.getCursor();
+      applyLinewiseOperator(ctx, data, line, line + state.pendingOperatorCount * count - 1);
       return true;
     }
     if (state.pendingOperator) {
@@ -441,7 +471,8 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
 
   if (data === "Y") {
     // Y = yy (yank whole line) — yank is not a "change" (no dot-repeat)
-    applyLinewiseOperator(ctx, "y", count);
+    const { line } = ctx.getCursor();
+    applyLinewiseOperator(ctx, "y", line, line + count - 1);
     return true;
   }
 
@@ -482,17 +513,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
     case "j":
       if (state.pendingOperator) {
         if (isCurrentlyRecording()) recordKey(data);
-        // j with operator is linewise
-        const lines = ctx.getText().split("\n");
-        const cursor = ctx.getCursor();
-        const endLine = Math.min(cursor.line + motionCount, lines.length - 1);
-        const range: OperatorRange = {
-          start: { line: cursor.line, col: 0 },
-          end: { line: endLine, col: (lines[endLine] || "").length },
-          linewise: true,
-          inclusive: true,
-        };
-        applyOperatorToRange(ctx, lines, range);
+        applyOperatorOverLines(ctx, motionCount);
       } else {
         moveByLinesOrHistory(ctx, 1, count);
       }
@@ -501,17 +522,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
     case "k":
       if (state.pendingOperator) {
         if (isCurrentlyRecording()) recordKey(data);
-        // k with operator is linewise
-        const lines = ctx.getText().split("\n");
-        const cursor = ctx.getCursor();
-        const startLine = Math.max(cursor.line - motionCount, 0);
-        const range: OperatorRange = {
-          start: { line: startLine, col: 0 },
-          end: { line: cursor.line, col: (lines[cursor.line] || "").length },
-          linewise: true,
-          inclusive: true,
-        };
-        applyOperatorToRange(ctx, lines, range);
+        applyOperatorOverLines(ctx, -motionCount);
       } else {
         moveByLinesOrHistory(ctx, -1, count);
       }
@@ -788,45 +799,16 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
     }
 
     // === Basic editing ===
-    case "x": {
-      beginChangeRecording(state, "x", count);
-      // x = dl: delete up to count chars under/after cursor, clamped to the
-      // line end. Vim never joins lines with x (no-op on an empty line).
-      const lines = ctx.getText().split("\n");
-      const cursor = ctx.getCursor();
-      const line = lines[cursor.line] || "";
-      if (cursor.col < line.length) {
-        const range: OperatorRange = {
-          start: { line: cursor.line, col: cursor.col },
-          end: { line: cursor.line, col: Math.min(cursor.col + count - 1, line.length - 1) },
-          linewise: false,
-          inclusive: true,
-        };
-        const result = applyOperator("d", lines, range, state.register);
-        ctx.setText(result.newLines.join("\n"));
-        ctx.moveCursorTo(result.cursor.line, result.cursor.col);
-      }
-      finalizeChangeRecording(state);
-      resetOperatorState(state);
-      return true;
-    }
-
+    case "x":
     case "X": {
-      beginChangeRecording(state, "X", count);
-      // X = dh: delete up to count chars before cursor, clamped to the line
-      // start. Vim never joins lines with X (no-op at column 0).
-      const lines = ctx.getText().split("\n");
+      beginChangeRecording(state, data, count);
+      // x = dl, X = dh. Unlike those, on nothing they leave the text and the
+      // registers alone.
       const cursor = ctx.getCursor();
-      if (cursor.col > 0) {
-        const range: OperatorRange = {
-          start: { line: cursor.line, col: Math.max(0, cursor.col - count) },
-          end: { line: cursor.line, col: cursor.col - 1 },
-          linewise: false,
-          inclusive: true,
-        };
-        const result = applyOperator("d", lines, range, state.register);
-        ctx.setText(result.newLines.join("\n"));
-        ctx.moveCursorTo(result.cursor.line, result.cursor.col);
+      const line = ctx.getText().split("\n")[cursor.line] || "";
+      if (data === "x" ? cursor.col < line.length : cursor.col > 0) {
+        state.pendingOperator = "d";
+        executeMotionForOperator(data === "x" ? "l" : "h", ctx, count);
       }
       finalizeChangeRecording(state);
       resetOperatorState(state);
@@ -897,7 +879,7 @@ export function handleNormalMode(data: string, ctx: NormalModeContext): boolean 
       const line = lines[cursor.line] || "";
 
       if (cursor.col < line.length) {
-        const end = Math.min(cursor.col + count, line.length);
+        const end = charsRight(line, cursor.col, count);
         let toggled = "";
         for (let i = cursor.col; i < end; i++) {
           const ch = line[i]!;
@@ -973,18 +955,15 @@ function executeMotionForOperator(
   const cursor = ctx.getCursor();
   const line = lines[cursor.line] || "";
 
-  let targetCol: number;
-  if (key === "h") {
-    targetCol = Math.max(0, cursor.col - count);
-  } else {
-    // l
-    targetCol = Math.min(line.length - 1, cursor.col + count);
-  }
-
   const motionResult: MotionResult = {
-    position: { line: cursor.line, col: targetCol },
+    position: {
+      line: cursor.line,
+      col: key === "h"
+        ? charsLeft(line, cursor.col, count)
+        : charsRight(line, cursor.col, count),
+    },
     linewise: false,
-    inclusive: key === "l",
+    inclusive: false,
   };
 
   applyOperatorWithMotion(ctx, lines, cursor, motionResult);
@@ -1071,7 +1050,7 @@ function replayLastChange(ctx: NormalModeContext, countOverride: number): void {
             line = lines[cursor.line] || "";
           } else if (col < line.length) {
             // Overtype
-            line = line.substring(0, col) + ch + line.substring(col + 1);
+            line = line.substring(0, col) + ch + line.substring(charsRight(line, col, 1));
             lines[cursor.line] = line;
             col++;
           } else {
@@ -1115,18 +1094,18 @@ function replaceChar(
   const cursor = ctx.getCursor();
   const line = lines[cursor.line] || "";
 
-  // Replace `count` characters starting at cursor
-  const end = Math.min(cursor.col + count, line.length);
   if (cursor.col >= line.length) return;
 
+  // Replace `count` characters starting at cursor
+  const replaced = splitChars(line.slice(cursor.col)).slice(0, count);
   const newLine =
     line.substring(0, cursor.col) +
-    char.repeat(end - cursor.col) +
-    line.substring(end);
+    char.repeat(replaced.length) +
+    line.substring(cursor.col + replaced.join("").length);
   lines[cursor.line] = newLine;
   ctx.setText(lines.join("\n"));
   // Cursor stays at the last replaced character (or cursor.col if count=1)
-  ctx.moveCursorTo(cursor.line, end - 1);
+  ctx.moveCursorTo(cursor.line, cursor.col + replaced.length - 1);
 }
 
 /**
@@ -1177,7 +1156,7 @@ function paste(
       }
     } else {
       // p: paste after cursor
-      const insertCol = Math.min(cursor.col + 1, line.length);
+      const insertCol = charsRight(line, cursor.col, 1);
       const pasteLines = text.split("\n");
 
       if (pasteLines.length === 1) {

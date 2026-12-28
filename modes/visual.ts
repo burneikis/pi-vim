@@ -104,6 +104,16 @@ export function getVisualRange(
 }
 
 /**
+ * With the cursor or the anchor on a line break (after `$`, on an empty line,
+ * or below a longer line), the selection includes that line break.
+ */
+function includeLineBreak(range: OperatorRange, lines: string[]): OperatorRange {
+  const { line, col } = range.end;
+  if (range.linewise || col < (lines[line] || "").length || line >= lines.length - 1) return range;
+  return { ...range, end: { line: line + 1, col: 0 }, inclusive: false };
+}
+
+/**
  * Execute a motion in visual mode - moves cursor, extending selection.
  */
 function executeVisualMotion(
@@ -126,13 +136,18 @@ function applyVisualOperator(
 ): void {
   const lines = ctx.getText().split("\n");
   const cursor = ctx.getCursor();
-  const range = getVisualRange(ctx.state, cursor, lines);
+  const selection = getVisualRange(ctx.state, cursor, lines);
+  // Indenting works on the selected lines, so the next one must stay out of it.
+  const range = operator === ">" || operator === "<" ? selection : includeLineBreak(selection, lines);
   const register = ctx.state.register;
 
   const result = applyOperator(operator, lines, range, register);
 
   ctx.setText(result.newLines.join("\n"));
-  ctx.moveCursorTo(result.cursor.line, result.cursor.col);
+  // Yanking lines upwards leaves the cursor where it is, on the first of them.
+  const keepCursor = operator === "y" && range.linewise && cursor.line < ctx.state.visualAnchor!.line;
+  const target = keepCursor ? cursor : result.cursor;
+  ctx.moveCursorTo(target.line, target.col);
 
   ctx.state.visualAnchor = null;
   ctx.state.mode = result.enterInsert ? "insert" : "normal";
@@ -321,7 +336,9 @@ export function handleVisualMode(
     if (reg) {
       const lines = ctx.getText().split("\n");
       const cursor = ctx.getCursor();
-      const range = getVisualRange(state, cursor, lines);
+      const selection = getVisualRange(state, cursor, lines);
+      // Whole lines go below the selection, which needs its line break for that.
+      const range = reg.linewise ? selection : includeLineBreak(selection, lines);
 
       // Delete selection
       const deletedText = extractText(lines, range);
@@ -329,7 +346,8 @@ export function handleVisualMode(
 
       // Insert the register content at the delete position
       const newLines = deleteResult.newLines;
-      const pos = deleteResult.cursor;
+      // Not where `d` leaves the cursor: that is one short at the end of a line.
+      const pos = range.linewise ? deleteResult.cursor : range.start;
 
       if (reg.linewise) {
         const pasteLines = reg.text.split("\n");
@@ -524,11 +542,15 @@ export function handleVisualMode(
       resetOperatorState(state);
       return true;
 
-    case "$":
+    case "$": {
       executeVisualMotion(lineEnd, ctx, count);
+      // In visual mode `$` goes past the last character, onto the line break.
+      const { line } = ctx.getCursor();
+      ctx.moveCursorTo(line, (ctx.getText().split("\n")[line] || "").length);
       resetOperatorState(state);
       stickToLineEnd(ctx);
       return true;
+    }
 
     case "^":
       executeVisualMotion(firstNonBlank, ctx, 1);
